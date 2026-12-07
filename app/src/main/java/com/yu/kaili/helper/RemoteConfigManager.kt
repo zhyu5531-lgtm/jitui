@@ -39,9 +39,9 @@ object RemoteConfigManager {
 
     // 多个国内直连加速源 + GitHub 原生源自动容灾切换
     private val CONFIG_MIRRORS = listOf(
-        Pair("镜像1", "https://gh-proxy.com/https://raw.githubusercontent.com/zhyu5531-lgtm/jiaoben/main/app_config.json"),
-        Pair("镜像2", "https://fastly.jsdelivr.net/gh/zhyu5531-lgtm/jiaoben@main/app_config.json"),
-        Pair("GitHub", "https://raw.githubusercontent.com/zhyu5531-lgtm/jiaoben/main/app_config.json")
+        Pair("镜像1", "https://gh-proxy.com/https://raw.githubusercontent.com/zhyu5531-lgtm/jitui/main/app_config.json"),
+        Pair("镜像2", "https://fastly.jsdelivr.net/gh/zhyu5531-lgtm/jitui@main/app_config.json"),
+        Pair("GitHub", "https://raw.githubusercontent.com/zhyu5531-lgtm/jitui/main/app_config.json")
     )
 
     fun getMustReadTitle(context: Context): String {
