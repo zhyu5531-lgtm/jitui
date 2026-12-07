@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_bg">#F1F5F9</color>
+    <color name="card_bg">#FFFFFF</color>
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#475569</color>
+    <color name="btn_primary">#2563EB</color>
+    <color name="btn_start">#16A34A</color>
+    <color name="btn_stop">#DC2626</color>
+    <color name="btn_test">#D97706</color>
+    <color name="log_bg">#0F172A</color>
+    <color name="log_text">#E2E8F0</color>
+    <color name="float_bg">#E60F172A</color>
+</resources>

@@ -1,0 +1,177 @@
+package com.yu.kaili.helper
+
+import android.content.Context
+import android.os.Build
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class RemoteSyncResult(
+    val success: Boolean,
+    val sourceName: String = "",
+    val configVersion: Int = 0,
+    val stepsUpdated: Boolean = false,
+    val hasNewAppVersion: Boolean = false,
+    val latestVersionName: String = "",
+    val updateTitle: String = "",
+    val updateLog: String = "",
+    val downloadUrl: String = "",
+    val forceUpdate: Boolean = false
+)
+
+object RemoteConfigManager {
+    private const val PREF_NAME = "kaili_remote_config_v1"
+    private const val KEY_MUST_READ_TITLE = "must_read_title"
+    private const val KEY_MUST_READ_TEXT = "must_read_text"
+    private const val KEY_APPLIED_CFG_VER = "applied_cfg_ver"
+
+    const val DEFAULT_MUST_READ_TITLE = "使用前必看！！"
+    const val DEFAULT_MUST_READ_TEXT =
+        "1、本APP基于脚本运行，不可避免的处于灰色地带。此APP仅限于交流使用，严禁各种商业行为，严禁在各大平台传播和讨论本APP，严禁在任何官方渠道提及本产品，如果因为本产品和相关内容导致了您的各种损失请您自行承担\n\n" +
+        "2、必须！！必须！！提前在编队内设置一个凯莉头像的编队，程序就是选取这个凯莉编队发车的\n\n" +
+        "3、程序无法自动选择高级感染体等级！！！请提前设置好默认打的难度，国战期间降低等级避免灵车\n\n" +
+        "4、以作者所在48服星宿团的国战期间开车人数和跟车人数基准是单凯莉挂机24小时7500体力。6队列估计24小时能刷58000体力\n\n" +
+        "5、其中单凯莉刷鸡腿速率只取决于上车速度：如果每次1分钟就能满，均值1小时30只540体力，如果每次满不了需要等三分钟，那就是1小时15只270体（前提是凯莉和凯都是五星，不会有人不是五星吧）。\n\n" +
+        "6、本APP一切解释权归：48服 799 所有，如有问题可以游戏内私信或者微信找我"
+
+    // 多个国内直连加速源 + GitHub 原生源自动容灾切换
+    private val CONFIG_MIRRORS = listOf(
+        Pair("镜像1", "https://gh-proxy.com/https://raw.githubusercontent.com/zhyu5531-lgtm/jiaoben/main/app_config.json"),
+        Pair("镜像2", "https://fastly.jsdelivr.net/gh/zhyu5531-lgtm/jiaoben@main/app_config.json"),
+        Pair("GitHub", "https://raw.githubusercontent.com/zhyu5531-lgtm/jiaoben/main/app_config.json")
+    )
+
+    fun getMustReadTitle(context: Context): String {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_MUST_READ_TITLE, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_MUST_READ_TITLE
+    }
+
+    fun getMustReadText(context: Context): String {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_MUST_READ_TEXT, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_MUST_READ_TEXT
+    }
+
+    fun getCurrentVersionCode(context: Context): Int {
+        return try {
+            val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pInfo.longVersionCode.toInt()
+            } else {
+                @Suppress("DEPRECATION")
+                pInfo.versionCode
+            }
+        } catch (_: Exception) {
+            1
+        }
+    }
+
+    fun fetchAndApply(context: Context): RemoteSyncResult {
+        val ts = System.currentTimeMillis()
+        for ((name, baseUrl) in CONFIG_MIRRORS) {
+            val jsonStr = httpGet("$baseUrl?t=$ts") ?: continue
+            val obj = try {
+                JSONObject(jsonStr)
+            } catch (_: Exception) {
+                continue
+            }
+
+            val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            val editor = prefs.edit()
+
+            // 1. 热更新「使用前必看」公告
+            val remoteTitle = obj.optString("mustReadTitle", "").trim()
+            val remoteText = obj.optString("mustReadText", "").trim()
+            if (remoteTitle.isNotEmpty()) editor.putString(KEY_MUST_READ_TITLE, remoteTitle)
+            if (remoteText.isNotEmpty()) editor.putString(KEY_MUST_READ_TEXT, remoteText)
+
+            // 2. 按 configVersion 热更新步骤参数（仅当云端版本高于本地已应用版本时覆盖）
+            val remoteCfgVer = obj.optInt("configVersion", 0)
+            val appliedCfgVer = prefs.getInt(KEY_APPLIED_CFG_VER, 0)
+            var stepsUpdated = false
+            if (remoteCfgVer > appliedCfgVer) {
+                val advArr = obj.optJSONArray("advancedSteps")
+                if (advArr != null && applyStepOverrides(context, advArr, isNormal = false)) {
+                    stepsUpdated = true
+                }
+                val normArr = obj.optJSONArray("normalSteps")
+                if (normArr != null && applyStepOverrides(context, normArr, isNormal = true)) {
+                    stepsUpdated = true
+                }
+                editor.putInt(KEY_APPLIED_CFG_VER, remoteCfgVer)
+            }
+            editor.apply()
+
+            // 3. 检测大版本 APK 更新
+            val currentCode = getCurrentVersionCode(context)
+            val latestCode = obj.optInt("latestVersionCode", currentCode)
+            val latestName = obj.optString("latestVersionName", "")
+            val updateTitle = obj.optString("updateTitle", "发现新版本 $latestName").ifBlank { "发现新版本 $latestName" }
+            val updateLog = obj.optString("updateLog", "已发布新版本，建议更新以体验最新功能。")
+            val downloadUrl = obj.optString("downloadUrl", "").trim()
+            val forceUpdate = obj.optBoolean("forceUpdate", false)
+
+            return RemoteSyncResult(
+                success = true,
+                sourceName = name,
+                configVersion = remoteCfgVer,
+                stepsUpdated = stepsUpdated,
+                hasNewAppVersion = (latestCode > currentCode && downloadUrl.isNotEmpty()),
+                latestVersionName = latestName,
+                updateTitle = updateTitle,
+                updateLog = updateLog,
+                downloadUrl = downloadUrl,
+                forceUpdate = forceUpdate
+            )
+        }
+        return RemoteSyncResult(success = false)
+    }
+
+    private fun applyStepOverrides(context: Context, arr: JSONArray, isNormal: Boolean): Boolean {
+        var changed = false
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val stepNum = item.optInt("stepNum", -1)
+            if (stepNum <= 0) continue
+            val existing = try {
+                StepConfigManager.get(context, stepNum, isNormal)
+            } catch (_: Exception) {
+                continue
+            }
+            val updated = existing.copy(
+                enabled = if (item.has("enabled")) item.optBoolean("enabled", existing.enabled) else existing.enabled,
+                preDelaySec = if (item.has("preDelaySec")) item.optDouble("preDelaySec", existing.preDelaySec) else existing.preDelaySec,
+                threshold = if (item.has("threshold")) item.optDouble("threshold", existing.threshold).coerceIn(0.45, 0.99) else existing.threshold,
+                keyword = if (item.has("keyword")) item.optString("keyword", existing.keyword) else existing.keyword,
+                roi = if (item.has("roi")) item.optString("roi", existing.roi) else existing.roi
+            )
+            StepConfigManager.saveStep(context, updated, isNormal)
+            changed = true
+        }
+        return changed
+    }
+
+    private fun httpGet(urlStr: String): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4500
+                readTimeout = 4500
+                setRequestProperty("User-Agent", "KailiHelper-Android")
+                setRequestProperty("Cache-Control", "no-cache")
+            }
+            if (conn.responseCode == HttpURLConnection.HTTP_OK) {
+                BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+}
