@@ -366,7 +366,7 @@
       "stepNum": 2,
       "name": "02 点击号角(识图)",
       "enabled": true,
-      "preDelaySec": 0.8,
+      "preDelaySec": 1.5,
       "threshold": 0.78,
       "keyword": "",
       "roi": ""
@@ -375,7 +375,7 @@
       "stepNum": 3,
       "name": "03 点击使用(识图)",
       "enabled": true,
-      "preDelaySec": 0.8,
+      "preDelaySec": 2.0,
       "threshold": 0.78,
       "keyword": "",
       "roi": "5% 20% 95% 80%"
@@ -384,7 +384,7 @@
       "stepNum": 4,
       "name": "04 集结感染体(图+OCR)",
       "enabled": true,
-      "preDelaySec": 2.0,
+      "preDelaySec": 1.0,
       "threshold": 0.8,
       "keyword": "集结",
       "roi": "30% 20% 70% 100%"
