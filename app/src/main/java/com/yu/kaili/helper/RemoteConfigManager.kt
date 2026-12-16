@@ -9,6 +9,22 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
+data class RuntimeSettings(
+    val tapDurationMinMs: Long = 120L,
+    val tapDurationMaxMs: Long = 180L,
+    val tapDurationFixedMs: Long = 140L,
+    val tapMicroMovePx: Int = 1,
+    val enableIdleRecovery: Boolean = true,
+    val idleRecoveryCycles: Int = 2,
+    val enablePeriodicSelfCheck: Boolean = false,
+    val periodicSelfCheckMarches: Int = 5,
+    val periodicSelfCheckMinutes: Int = 5,
+    val step4MaxRetries: Int = 3,
+    val recoveryWaitSec: Double = 0.8,
+    val safeSpotX: Double = 104.0,
+    val safeSpotY: Double = 1349.0
+)
+
 data class RemoteSyncResult(
     val success: Boolean,
     val sourceName: String = "",
@@ -27,6 +43,7 @@ object RemoteConfigManager {
     private const val KEY_MUST_READ_TITLE = "must_read_title"
     private const val KEY_MUST_READ_TEXT = "must_read_text"
     private const val KEY_APPLIED_CFG_VER = "applied_cfg_ver"
+    private const val KEY_RUNTIME_SETTINGS = "runtime_settings_json"
 
     const val DEFAULT_MUST_READ_TITLE = "使用前必看！！"
     const val DEFAULT_MUST_READ_TEXT =
@@ -53,6 +70,31 @@ object RemoteConfigManager {
     fun getMustReadText(context: Context): String {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         return prefs.getString(KEY_MUST_READ_TEXT, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_MUST_READ_TEXT
+    }
+
+    fun getRuntimeSettings(context: Context): RuntimeSettings {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_RUNTIME_SETTINGS, null) ?: return RuntimeSettings()
+        return try {
+            val o = JSONObject(raw)
+            RuntimeSettings(
+                tapDurationMinMs = o.optLong("tapDurationMinMs", 120L).coerceIn(30L, 1000L),
+                tapDurationMaxMs = o.optLong("tapDurationMaxMs", 180L).coerceIn(30L, 1500L),
+                tapDurationFixedMs = o.optLong("tapDurationFixedMs", 140L).coerceIn(30L, 1500L),
+                tapMicroMovePx = o.optInt("tapMicroMovePx", 1).coerceIn(0, 5),
+                enableIdleRecovery = o.optBoolean("enableIdleRecovery", true),
+                idleRecoveryCycles = o.optInt("idleRecoveryCycles", 2).coerceIn(1, 20),
+                enablePeriodicSelfCheck = o.optBoolean("enablePeriodicSelfCheck", false),
+                periodicSelfCheckMarches = o.optInt("periodicSelfCheckMarches", 5).coerceIn(1, 100),
+                periodicSelfCheckMinutes = o.optInt("periodicSelfCheckMinutes", 5).coerceIn(1, 120),
+                step4MaxRetries = o.optInt("step4MaxRetries", 3).coerceIn(0, 10),
+                recoveryWaitSec = o.optDouble("recoveryWaitSec", 0.8).coerceIn(0.2, 5.0),
+                safeSpotX = o.optDouble("safeSpotX", 104.0).coerceIn(0.0, 1440.0),
+                safeSpotY = o.optDouble("safeSpotY", 1349.0).coerceIn(0.0, 2560.0)
+            )
+        } catch (_: Exception) {
+            RuntimeSettings()
+        }
     }
 
     fun getCurrentVersionCode(context: Context): Int {
@@ -82,11 +124,15 @@ object RemoteConfigManager {
             val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             val editor = prefs.edit()
 
-            // 1. 热更新「使用前必看」公告
+            // 1. 热更新「使用前必看」公告与运行参数（按压时长、自检与脱困开关）
             val remoteTitle = obj.optString("mustReadTitle", "").trim()
             val remoteText = obj.optString("mustReadText", "").trim()
             if (remoteTitle.isNotEmpty()) editor.putString(KEY_MUST_READ_TITLE, remoteTitle)
             if (remoteText.isNotEmpty()) editor.putString(KEY_MUST_READ_TEXT, remoteText)
+            val runtimeObj = obj.optJSONObject("runtimeSettings")
+            if (runtimeObj != null) {
+                editor.putString(KEY_RUNTIME_SETTINGS, runtimeObj.toString())
+            }
 
             // 2. 按 configVersion 热更新步骤参数（仅当云端版本高于本地已应用版本时覆盖）
             val remoteCfgVer = obj.optInt("configVersion", 0)

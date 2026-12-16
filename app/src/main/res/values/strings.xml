@@ -4,5 +4,5 @@
     <string name="acc_service_label">开炮鸡腿助手点击服务</string>
     <string name="acc_service_desc">向末日开炮高级/普通感染体自动挂机辅助</string>
     <string name="main_title">向末日开炮感染体挂机</string>
-    <string name="btn_start_text">3. 启动录屏与悬浮控制窗</string>
+    <string name="btn_start_text">3.启动程序</string>
 </resources>

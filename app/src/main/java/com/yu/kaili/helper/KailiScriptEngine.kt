@@ -50,12 +50,17 @@ class KailiScriptEngine(
             while (isActive && isRunning) {
                 try {
                     val cfg = configProvider()
-                    // 定期自检：每隔 5 次成功发车或每 5 分钟检查一次是否正常处于大地图
-                    val nowMs = System.currentTimeMillis()
-                    if ((successMarchCount - lastSelfCheckMarchCount >= 5) || (nowMs - lastSelfCheckTimeMs >= 300_000L)) {
-                        lastSelfCheckMarchCount = successMarchCount
-                        lastSelfCheckTimeMs = nowMs
-                        runPeriodicSelfCheck(cfg)
+                    val rt = RemoteConfigManager.getRuntimeSettings(context)
+                    // 定期自检：默认关闭，仅当 app_config.json 中 enablePeriodicSelfCheck=true 时启用
+                    if (rt.enablePeriodicSelfCheck) {
+                        val nowMs = System.currentTimeMillis()
+                        val marchInterval = rt.periodicSelfCheckMarches.coerceAtLeast(1)
+                        val timeIntervalMs = rt.periodicSelfCheckMinutes.coerceAtLeast(1) * 60_000L
+                        if ((successMarchCount - lastSelfCheckMarchCount >= marchInterval) || (nowMs - lastSelfCheckTimeMs >= timeIntervalMs)) {
+                            lastSelfCheckMarchCount = successMarchCount
+                            lastSelfCheckTimeMs = nowMs
+                            runPeriodicSelfCheck(cfg)
+                        }
                     }
 
                     lastTapCountInCycle = 0
@@ -66,10 +71,15 @@ class KailiScriptEngine(
                     }
                     loopCount++
 
-                    if (lastTapCountInCycle == 0) {
-                        consecutiveIdleCycles++
-                        if (consecutiveIdleCycles >= 2) {
-                            runAntiStuckRecovery(cfg, "连续空转脱困")
+                    if (rt.enableIdleRecovery) {
+                        if (lastTapCountInCycle == 0) {
+                            consecutiveIdleCycles++
+                            val maxIdle = rt.idleRecoveryCycles.coerceAtLeast(1)
+                            if (consecutiveIdleCycles >= maxIdle) {
+                                runAntiStuckRecovery(cfg, "连续空转脱困")
+                                consecutiveIdleCycles = 0
+                            }
+                        } else {
                             consecutiveIdleCycles = 0
                         }
                     } else {
@@ -207,7 +217,7 @@ class KailiScriptEngine(
             2 -> testImgPair(bmp, "step02_点击高级感染体_cond.jpg", "step02_点击高级感染体_click.jpg", sc, config, AnchorH.CENTER, AnchorV.CENTER)
             3 -> testOcrOnly(bmp, sc, config, AnchorH.CENTER, AnchorV.BOTTOM)
             4 -> {
-                val mImg = matcher.findTemplateDetailed(bmp, "step04_集结感染体_cond.png", 1440, sc.roi.ifBlank { "30% 20% 70% 50%" }, sc.threshold, AnchorH.CENTER, AnchorV.CENTER)
+                val mImg = matcher.findTemplateDetailed(bmp, "step04_集结感染体_cond.png", 1440, sc.roi.ifBlank { "30% 20% 70% 100%" }, sc.threshold, AnchorH.CENTER, AnchorV.CENTER)
                 val mTxt = ocr.findTextInRegion(bmp, sc.keyword.ifBlank { "集结" }, sc.roi, AnchorH.CENTER, AnchorV.CENTER)
                 val sStr = String.format(Locale.US, "%.2f", mImg?.score ?: 0.0)
                 if (mImg != null && mImg.matched && mTxt != null) {
@@ -402,6 +412,8 @@ class KailiScriptEngine(
     /** 全局防卡死脱困：退出聊天 / 关撞车弹窗 / 点返回或叉号 / 兜底点击原初放大镜安全位置(7.2%, 52.7%) */
     private suspend fun runAntiStuckRecovery(config: BotConfig, reason: String) {
         val bmp = screenProvider() ?: return
+        val rt = RemoteConfigManager.getRuntimeSettings(context)
+        val recWait = rt.recoveryWaitSec.coerceIn(0.2, 5.0)
 
         // 1. 检测是否误进聊天界面（“发送”按钮位于右侧中下部 70%~100% x, 70%~90% y）
         val mSend = ocr.findTextInRegion(bmp, "发送", "70% 70% 100% 90%", AnchorH.RIGHT, AnchorV.BOTTOM)
@@ -416,7 +428,7 @@ class KailiScriptEngine(
                 statusCallback("$reason: 坐标点返回退出聊天", successMarchCount)
                 tapPoint(chatRetPt.first, chatRetPt.second, config)
             }
-            waitBeforeStep(0.8, config)
+            waitBeforeStep(recWait, config)
             return
         }
 
@@ -426,7 +438,7 @@ class KailiScriptEngine(
         if (mConfirm != null) {
             statusCallback("$reason: 点弹窗(${mConfirm.matchedText})", successMarchCount)
             tapPoint(mConfirm.x, mConfirm.y, config)
-            waitBeforeStep(0.8, config)
+            waitBeforeStep(recWait, config)
             return
         }
 
@@ -435,7 +447,7 @@ class KailiScriptEngine(
         if (mRet != null) {
             statusCallback("$reason: 点返回箭头", successMarchCount)
             tapPoint(mRet.x, mRet.y, config)
-            waitBeforeStep(0.8, config)
+            waitBeforeStep(recWait, config)
             return
         }
         val mClose = matcher.findTemplate(bmp, "step13_退出界面_cond.png", 1440, "80% 0% 100% 35%", 0.82, AnchorH.RIGHT, AnchorV.TOP)
@@ -443,15 +455,15 @@ class KailiScriptEngine(
         if (mClose != null) {
             statusCallback("$reason: 点右上关闭", successMarchCount)
             tapPoint(mClose.x, mClose.y, config)
-            waitBeforeStep(0.8, config)
+            waitBeforeStep(recWait, config)
             return
         }
 
-        // 4. 其余步骤均无效时，直接点击原初第一步放大镜安全位置 (7.2%, 52.7%)
-        val safePt = ScreenAdapter.mapPoint(104.0, 1349.0, bmp.width, bmp.height, AnchorH.LEFT, AnchorV.CENTER)
+        // 4. 其余步骤均无效时，直接点击原初第一步放大镜安全位置（可在 app_config.json 中调整）
+        val safePt = ScreenAdapter.mapPoint(rt.safeSpotX, rt.safeSpotY, bmp.width, bmp.height, AnchorH.LEFT, AnchorV.CENTER)
         statusCallback("$reason: 兜底点放大镜安全位", successMarchCount)
         tapPoint(safePt.first, safePt.second, config)
-        waitBeforeStep(0.8, config)
+        waitBeforeStep(recWait, config)
     }
 
     private suspend fun clickTextStep(
@@ -529,12 +541,13 @@ class KailiScriptEngine(
             if (hit4) {
                 break
             } else {
+                val maxS4 = RemoteConfigManager.getRuntimeSettings(context).step4MaxRetries.coerceIn(0, 10)
                 step4RetryCount++
-                if (step4RetryCount <= 3) {
-                    statusCallback("04 未找到攻击，回03重试 ($step4RetryCount/3)", successMarchCount)
+                if (step4RetryCount <= maxS4) {
+                    statusCallback("04 未找到攻击，回03重试 ($step4RetryCount/$maxS4)", successMarchCount)
                     continue
                 } else {
-                    statusCallback("04 重试3次失败，回01重启", successMarchCount)
+                    statusCallback("04 重试${maxS4}次失败，回01重启", successMarchCount)
                     return
                 }
             }
@@ -742,7 +755,7 @@ class KailiScriptEngine(
             val bmp4 = screenProvider() ?: return
             val hasImg4 = matcher.findTemplate(
                 bmp4, "step04_集结感染体_cond.png", 1440,
-                s4.roi.ifBlank { "30% 20% 70% 50%" }, s4.threshold,
+                s4.roi.ifBlank { "30% 20% 70% 100%" }, s4.threshold,
                 AnchorH.CENTER, AnchorV.CENTER
             ) != null
             val match4 = if (hasImg4) {
@@ -754,12 +767,13 @@ class KailiScriptEngine(
                 tapPoint(match4.x, match4.y, config)
                 break
             } else {
+                val maxS4 = RemoteConfigManager.getRuntimeSettings(context).step4MaxRetries.coerceIn(0, 10)
                 step4RetryCount++
-                if (step4RetryCount <= 3) {
-                    statusCallback("04 未找到集结，回03重试 ($step4RetryCount/3)", successMarchCount)
+                if (step4RetryCount <= maxS4) {
+                    statusCallback("04 未找到集结，回03重试 ($step4RetryCount/$maxS4)", successMarchCount)
                     continue
                 } else {
-                    statusCallback("04 重试3次失败，回01重启", successMarchCount)
+                    statusCallback("04 重试${maxS4}次失败，回01重启", successMarchCount)
                     return
                 }
             }

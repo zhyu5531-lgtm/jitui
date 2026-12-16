@@ -26,13 +26,24 @@ class AutoClickAccessibilityService : AccessibilityService() {
     }
 
     fun performTap(x: Int, y: Int, randomOffset: Boolean = true) {
+        val rt = RemoteConfigManager.getRuntimeSettings(this)
         val finalX = if (randomOffset) (x + Random.nextInt(-5, 6)).coerceAtLeast(1) else x
         val finalY = if (randomOffset) (y + Random.nextInt(-5, 6)).coerceAtLeast(1) else y
+        val movePx = rt.tapMicroMovePx.coerceIn(0, 5)
         val path = Path().apply {
             moveTo(finalX.toFloat(), finalY.toFloat())
-            lineTo((finalX + 1).toFloat(), finalY.toFloat())
+            if (movePx > 0) {
+                lineTo((finalX + movePx).toFloat(), finalY.toFloat())
+            }
         }
-        val duration = if (randomOffset) Random.nextLong(120L, 180L) else 140L
+        val minMs = rt.tapDurationMinMs.coerceIn(30L, 1000L)
+        val maxMs = rt.tapDurationMaxMs.coerceIn(minMs, 1500L)
+        val fixedMs = rt.tapDurationFixedMs.coerceIn(30L, 1500L)
+        val duration = if (randomOffset) {
+            if (maxMs > minMs) Random.nextLong(minMs, maxMs + 1L) else minMs
+        } else {
+            fixedMs
+        }
         val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         dispatchGesture(gesture, null, null)
