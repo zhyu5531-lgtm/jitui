@@ -36,7 +36,7 @@ object ScreenAdapter {
         }
         val offY = when (anchorV) {
             AnchorV.TOP -> 0.0
-            AnchorH.CENTER -> extraY / 2.0
+            AnchorV.CENTER -> extraY / 2.0
             AnchorV.BOTTOM -> extraY
         }
 
