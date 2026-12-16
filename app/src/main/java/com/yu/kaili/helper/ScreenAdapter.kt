@@ -15,6 +15,36 @@ object ScreenAdapter {
         return min(screenW.toDouble() / BASE_W, screenH.toDouble() / BASE_H)
     }
 
+    fun mapPoint(
+        baseX: Double,
+        baseY: Double,
+        screenW: Int,
+        screenH: Int,
+        anchorH: AnchorH = AnchorH.CENTER,
+        anchorV: AnchorV = AnchorV.CENTER
+    ): Pair<Int, Int> {
+        val scale = uiScale(screenW, screenH)
+        val refW = BASE_W * scale
+        val refH = BASE_H * scale
+        val extraX = (screenW - refW).coerceAtLeast(0.0)
+        val extraY = (screenH - refH).coerceAtLeast(0.0)
+
+        val offX = when (anchorH) {
+            AnchorH.LEFT -> 0.0
+            AnchorH.CENTER -> extraX / 2.0
+            AnchorH.RIGHT -> extraX
+        }
+        val offY = when (anchorV) {
+            AnchorV.TOP -> 0.0
+            AnchorH.CENTER -> extraY / 2.0
+            AnchorV.BOTTOM -> extraY
+        }
+
+        val x = (offX + baseX * scale).roundToInt().coerceIn(0, (screenW - 1).coerceAtLeast(0))
+        val y = (offY + baseY * scale).roundToInt().coerceIn(0, (screenH - 1).coerceAtLeast(0))
+        return Pair(x, y)
+    }
+
     fun mapPercentRect(
         limitStr: String?,
         screenW: Int,

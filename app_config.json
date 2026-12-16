@@ -1,5 +1,5 @@
 {
-  "configVersion": 4,
+  "configVersion": 3,
   "latestVersionCode": 101,
   "latestVersionName": "1.1.0",
   "forceUpdate": false,
@@ -43,7 +43,7 @@
       "preDelaySec": 2.0,
       "threshold": 0.8,
       "keyword": "集结",
-      "roi": "30% 20% 70% 100%"
+      "roi": "30% 20% 70% 50%"
     },
     {
       "stepNum": 5,
@@ -234,7 +234,7 @@
       "preDelaySec": 1.0,
       "threshold": 0.8,
       "keyword": "攻击",
-      "roi": "30% 20% 70% 100%"
+      "roi": "30% 20% 70% 50%"
     },
     {
       "stepNum": 5,
