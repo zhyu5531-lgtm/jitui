@@ -432,12 +432,12 @@ class KailiScriptEngine(
             return
         }
 
-        // 2. 检测撞车或确认弹窗
-        val mConfirm = ocr.findTextInRegion(bmp, "确定", "15% 45% 85% 75%", AnchorH.CENTER, AnchorV.CENTER)
-            ?: ocr.findTextInRegion(bmp, "确认", "15% 45% 85% 75%", AnchorH.CENTER, AnchorV.CENTER)
-        if (mConfirm != null) {
-            statusCallback("$reason: 点弹窗(${mConfirm.matchedText})", successMarchCount)
-            tapPoint(mConfirm.x, mConfirm.y, config)
+        // 2. 检测弹窗（默认 OCR 纯文字识别“取消”，避免误点确定消耗资源）
+        val popupKw = rt.recoveryPopupKeyword.ifBlank { "取消" }
+        val mPopup = ocr.findTextInRegion(bmp, popupKw, "15% 45% 85% 75%", AnchorH.CENTER, AnchorV.CENTER)
+        if (mPopup != null) {
+            statusCallback("$reason: 点弹窗(${mPopup.matchedText})", successMarchCount)
+            tapPoint(mPopup.x, mPopup.y, config)
             waitBeforeStep(recWait, config)
             return
         }

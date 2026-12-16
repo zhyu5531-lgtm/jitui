@@ -22,7 +22,8 @@ data class RuntimeSettings(
     val step4MaxRetries: Int = 3,
     val recoveryWaitSec: Double = 0.8,
     val safeSpotX: Double = 104.0,
-    val safeSpotY: Double = 1349.0
+    val safeSpotY: Double = 1349.0,
+    val recoveryPopupKeyword: String = "取消"
 )
 
 data class RemoteSyncResult(
@@ -90,7 +91,8 @@ object RemoteConfigManager {
                 step4MaxRetries = o.optInt("step4MaxRetries", 3).coerceIn(0, 10),
                 recoveryWaitSec = o.optDouble("recoveryWaitSec", 0.8).coerceIn(0.2, 5.0),
                 safeSpotX = o.optDouble("safeSpotX", 104.0).coerceIn(0.0, 1440.0),
-                safeSpotY = o.optDouble("safeSpotY", 1349.0).coerceIn(0.0, 2560.0)
+                safeSpotY = o.optDouble("safeSpotY", 1349.0).coerceIn(0.0, 2560.0),
+                recoveryPopupKeyword = o.optString("recoveryPopupKeyword", "取消").ifBlank { "取消" }
             )
         } catch (_: Exception) {
             RuntimeSettings()

@@ -21,7 +21,8 @@
     "step4MaxRetries": 3,
     "recoveryWaitSec": 0.8,
     "safeSpotX": 104.0,
-    "safeSpotY": 1349.0
+    "safeSpotY": 1349.0,
+    "recoveryPopupKeyword": "取消"
   },
   "advancedSteps": [
     {
