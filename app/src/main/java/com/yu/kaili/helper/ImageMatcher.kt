@@ -72,7 +72,7 @@ class ImageMatcher(private val context: Context) {
         } else {
             listOf(baseScale, baseScale * 0.94, baseScale * 1.06, baseScale * 0.88, baseScale * 1.12)
         }
-        val effectiveThreshold = if (min(screenW, screenH) <= 900) (threshold - 0.03).coerceAtLeast(0.65) else threshold
+        val effectiveThreshold = if (min(screenW, screenH) <= 900) (threshold - 0.02).coerceAtLeast(0.72) else threshold
         val coarseStride = if (min(screenW, screenH) < 1000) 2 else 3
         var bestOverall: MatchResult? = null
 
