@@ -1,10 +1,10 @@
 {
   "configVersion": 4,
-  "latestVersionCode": 101,
-  "latestVersionName": "1.1.0",
+  "latestVersionCode": 102,
+  "latestVersionName": "1.2.0",
   "forceUpdate": false,
-  "updateTitle": "发现新版本 v1.1.0",
-  "updateLog": "1. 加长点击按压时长并增加微位移，显著提升 MuMu 模拟器点击稳定性\n2. 增加无效点击后自动重启：识别聊天界面/卡撞车\n3. 修改因为游戏更新导致的集结/攻击操作并增加判定\n4. 第9/15步撞车增加OCR确定兜底，应用更名为「开炮鸡腿助手」",
+  "updateTitle": "发现新版本 v1.2.0",
+  "updateLog": "1. 新增【刷号角】模式（与高级/普通感染体并列）：背包→号角→使用→集结出征→补体力/治疗，默认关闭啃鸡腿与自动治疗\n2. 新增【计数功能开关】与目标次数输入，刷满指定次数后自动终止程序\n3. 保留 v1.1.0 全部稳定性优化（脱困点取消、MuMu延长按压与云端热调参数）",
   "downloadUrl": "https://github.com/zhyu5531-lgtm/jitui/releases/latest",
   "mustReadTitle": "使用前必看！！",
   "mustReadText": "1、本APP可以运行在各种分辨率的设备上，实测模拟器720p及以上可以稳定运行，电脑模拟器推荐使用雷电模拟器且游戏强烈建议从官网https://docoi.cc/下载。APP运行时需保证主界面正处于世界的大地图界面，且app悬浮窗最好位于屏幕最上面避免悬浮窗对屏幕抓取的影响\n\n2、必须！！必须！！提前在编队内设置一个凯莉头像的编队，程序就是选取这个凯莉编队发车的。使用凯莉发车且打开自动跟车时，必须！！保证自动跟车是编队跟车且编队内不包含凯莉队伍的英雄，不然程序发车时可能只有凯莉而没有另外的英雄\n\n3、程序无法自动选择高级感染体等级！！！请提前！！设置好默认打的难度，国战期间降低等级避免灵车\n\n4、以作者所在48服星宿团的国战期间开车人数和跟车人数基准是单凯莉挂机24小时7500体力。6队列估计24小时能刷58000体力\n\n5、其中单凯莉刷鸡腿速率只取决于上车速度：如果每次1分钟就能满，均值1小时30只540体力，如果每次满不了需要等三分钟，那就是1小时15只270体。\n\n6、本APP基于脚本运行，不可避免的处于灰色地带。此APP仅限于交流使用，严禁各种商业行为，严禁在各大平台传播和讨论本APP，严禁在任何官方渠道提及本产品，如果因为本产品和相关内容导致了您的各种损失请您自行承担\n\n7、本APP一切版权和解释权归：48服 799 所有，如有问题可以游戏内私信或者微信找我。",
@@ -18,7 +18,7 @@
     "enablePeriodicSelfCheck": false,
     "periodicSelfCheckMarches": 5,
     "periodicSelfCheckMinutes": 5,
-    "step4MaxRetries": 2,
+    "step4MaxRetries": 3,
     "recoveryWaitSec": 0.8,
     "safeSpotX": 104.0,
     "safeSpotY": 1349.0,
@@ -345,6 +345,152 @@
     {
       "stepNum": 15,
       "name": "15 退出治疗",
+      "enabled": true,
+      "preDelaySec": 0.5,
+      "threshold": 0.82,
+      "keyword": "",
+      "roi": "80% 2% 100% 50%"
+    }
+  ],
+  "hornSteps": [
+    {
+      "stepNum": 1,
+      "name": "01 点击背包(OCR)",
+      "enabled": true,
+      "preDelaySec": 0.5,
+      "threshold": 0.8,
+      "keyword": "背包",
+      "roi": "0% 70% 100% 100%"
+    },
+    {
+      "stepNum": 2,
+      "name": "02 点击号角(识图)",
+      "enabled": true,
+      "preDelaySec": 0.8,
+      "threshold": 0.78,
+      "keyword": "",
+      "roi": ""
+    },
+    {
+      "stepNum": 3,
+      "name": "03 点击使用(识图)",
+      "enabled": true,
+      "preDelaySec": 0.8,
+      "threshold": 0.78,
+      "keyword": "",
+      "roi": "5% 20% 95% 80%"
+    },
+    {
+      "stepNum": 4,
+      "name": "04 集结感染体(图+OCR)",
+      "enabled": true,
+      "preDelaySec": 2.0,
+      "threshold": 0.8,
+      "keyword": "集结",
+      "roi": "30% 20% 70% 100%"
+    },
+    {
+      "stepNum": 5,
+      "name": "05 发起集结(OCR)",
+      "enabled": true,
+      "preDelaySec": 0.5,
+      "threshold": 0.8,
+      "keyword": "发起集结",
+      "roi": "25% 60% 75% 75%"
+    },
+    {
+      "stepNum": 6,
+      "name": "06 判定队列(防误触)",
+      "enabled": true,
+      "preDelaySec": 0.5,
+      "threshold": 0.82,
+      "keyword": "行军队列",
+      "roi": "75% 25% 100% 40%"
+    },
+    {
+      "stepNum": 7,
+      "name": "07 选择凯莉队伍",
+      "enabled": true,
+      "preDelaySec": 0.5,
+      "threshold": 0.84,
+      "keyword": "",
+      "roi": "0% 70% 100% 90%"
+    },
+    {
+      "stepNum": 8,
+      "name": "08 出征(随模式切换)",
+      "enabled": true,
+      "preDelaySec": 1.5,
+      "threshold": 0.8,
+      "keyword": "出征",
+      "roi": "25% 90% 75% 100%"
+    },
+    {
+      "stepNum": 9,
+      "name": "09 使用鸡腿(蓝+使用)",
+      "enabled": true,
+      "preDelaySec": 1.0,
+      "threshold": 0.65,
+      "keyword": "使用",
+      "roi": "50% 25% 85% 50%"
+    },
+    {
+      "stepNum": 10,
+      "name": "10 补满鸡腿(OCR)",
+      "enabled": true,
+      "preDelaySec": 1.0,
+      "threshold": 0.8,
+      "keyword": "x1",
+      "roi": "40% 30% 70% 40%"
+    },
+    {
+      "stepNum": 11,
+      "name": "11 退出界面(回08再出征)",
+      "enabled": true,
+      "preDelaySec": 0.5,
+      "threshold": 0.82,
+      "keyword": "",
+      "roi": "80% 0% 100% 30%"
+    },
+    {
+      "stepNum": 12,
+      "name": "12 点击治疗",
+      "enabled": true,
+      "preDelaySec": 0.5,
+      "threshold": 0.78,
+      "keyword": "",
+      "roi": "70% 50% 100% 100%"
+    },
+    {
+      "stepNum": 13,
+      "name": "13 免费治疗",
+      "enabled": true,
+      "preDelaySec": 0.5,
+      "threshold": 0.84,
+      "keyword": "",
+      "roi": "25% 50% 90% 90%"
+    },
+    {
+      "stepNum": 14,
+      "name": "14 超额度治疗(OCR)",
+      "enabled": true,
+      "preDelaySec": 1.0,
+      "threshold": 0.8,
+      "keyword": "治疗",
+      "roi": "45% 55% 100% 100%"
+    },
+    {
+      "stepNum": 15,
+      "name": "15 军团互助(OCR)",
+      "enabled": true,
+      "preDelaySec": 1.0,
+      "threshold": 0.8,
+      "keyword": "军团互助",
+      "roi": "45% 55% 100% 100%"
+    },
+    {
+      "stepNum": 16,
+      "name": "16 退出治疗",
       "enabled": true,
       "preDelaySec": 0.5,
       "threshold": 0.82,

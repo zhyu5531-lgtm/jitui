@@ -142,11 +142,15 @@ object RemoteConfigManager {
             var stepsUpdated = false
             if (remoteCfgVer > appliedCfgVer) {
                 val advArr = obj.optJSONArray("advancedSteps")
-                if (advArr != null && applyStepOverrides(context, advArr, isNormal = false)) {
+                if (advArr != null && applyStepOverrides(context, advArr, ScriptMode.ADVANCED)) {
                     stepsUpdated = true
                 }
                 val normArr = obj.optJSONArray("normalSteps")
-                if (normArr != null && applyStepOverrides(context, normArr, isNormal = true)) {
+                if (normArr != null && applyStepOverrides(context, normArr, ScriptMode.NORMAL)) {
+                    stepsUpdated = true
+                }
+                val hornArr = obj.optJSONArray("hornSteps")
+                if (hornArr != null && applyStepOverrides(context, hornArr, ScriptMode.HORN)) {
                     stepsUpdated = true
                 }
                 editor.putInt(KEY_APPLIED_CFG_VER, remoteCfgVer)
@@ -178,14 +182,14 @@ object RemoteConfigManager {
         return RemoteSyncResult(success = false)
     }
 
-    private fun applyStepOverrides(context: Context, arr: JSONArray, isNormal: Boolean): Boolean {
+    private fun applyStepOverrides(context: Context, arr: JSONArray, mode: ScriptMode): Boolean {
         var changed = false
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
             val stepNum = item.optInt("stepNum", -1)
             if (stepNum <= 0) continue
             val existing = try {
-                StepConfigManager.get(context, stepNum, isNormal)
+                StepConfigManager.get(context, stepNum, mode)
             } catch (_: Exception) {
                 continue
             }
@@ -196,7 +200,7 @@ object RemoteConfigManager {
                 keyword = if (item.has("keyword")) item.optString("keyword", existing.keyword) else existing.keyword,
                 roi = if (item.has("roi")) item.optString("roi", existing.roi) else existing.roi
             )
-            StepConfigManager.saveStep(context, updated, isNormal)
+            StepConfigManager.saveStep(context, updated, mode)
             changed = true
         }
         return changed

@@ -8,19 +8,22 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 data class BotConfig(
-    val isNormalMode: Boolean = false,
+    val mode: ScriptMode = ScriptMode.ADVANCED,
     val queueMax6: Boolean = false,
     val fullQueue: Boolean = false,
     val eatDrumstick: Boolean = true,
     val autoHeal: Boolean = true,
-    val randomOffset: Boolean = true
+    val randomOffset: Boolean = true,
+    val enableTargetCount: Boolean = false,
+    val targetCount: Int = 10
 )
 
 class KailiScriptEngine(
     private val context: Context,
     private val screenProvider: () -> Bitmap?,
     private val configProvider: () -> BotConfig,
-    private val statusCallback: (String, Int) -> Unit
+    private val statusCallback: (String, Int) -> Unit,
+    private val onAutoStop: (() -> Unit)? = null
 ) {
     private val matcher = ImageMatcher(context)
     private val ocr = TextRecognizerHelper()
@@ -39,9 +42,17 @@ class KailiScriptEngine(
 
     fun start() {
         if (isRunning) return
+        val initCfg = configProvider()
+        if (initCfg.enableTargetCount && initCfg.targetCount > 0 && successMarchCount >= initCfg.targetCount) {
+            successMarchCount = 0
+        }
         isRunning = true
         job = scope.launch {
-            val modeName = if (configProvider().isNormalMode) "普通感染体" else "高级感染体"
+            val modeName = when (initCfg.mode) {
+                ScriptMode.ADVANCED -> "高级感染体"
+                ScriptMode.NORMAL -> "普通感染体"
+                ScriptMode.HORN -> "刷号角"
+            }
             lastSelfCheckMarchCount = successMarchCount
             lastSelfCheckTimeMs = System.currentTimeMillis()
             consecutiveIdleCycles = 0
@@ -50,6 +61,12 @@ class KailiScriptEngine(
             while (isActive && isRunning) {
                 try {
                     val cfg = configProvider()
+                    if (cfg.enableTargetCount && cfg.targetCount > 0 && successMarchCount >= cfg.targetCount) {
+                        statusCallback("已达目标次数(${successMarchCount}/${cfg.targetCount})，自动终止", successMarchCount)
+                        isRunning = false
+                        onAutoStop?.invoke()
+                        break
+                    }
                     val rt = RemoteConfigManager.getRuntimeSettings(context)
                     // 定期自检：默认关闭，仅当 app_config.json 中 enablePeriodicSelfCheck=true 时启用
                     if (rt.enablePeriodicSelfCheck) {
@@ -64,12 +81,13 @@ class KailiScriptEngine(
                     }
 
                     lastTapCountInCycle = 0
-                    if (cfg.isNormalMode) {
-                        runNormalCycle(cfg)
-                    } else {
-                        runAdvancedCycle(cfg)
+                    when (cfg.mode) {
+                        ScriptMode.NORMAL -> runNormalCycle(cfg)
+                        ScriptMode.ADVANCED -> runAdvancedCycle(cfg)
+                        ScriptMode.HORN -> runHornCycle(cfg)
                     }
                     loopCount++
+                    if (!isRunning) break
 
                     if (rt.enableIdleRecovery) {
                         if (lastTapCountInCycle == 0) {
@@ -100,6 +118,19 @@ class KailiScriptEngine(
         isRunning = false
         job?.cancel()
         statusCallback("已停止", successMarchCount)
+    }
+
+    /** 记录一次成功发车；若已开启次数上限并达到目标次数，则自动终止程序 */
+    private fun recordSuccessfulMarch(config: BotConfig, label: String): Boolean {
+        successMarchCount++
+        if (config.enableTargetCount && config.targetCount > 0 && successMarchCount >= config.targetCount) {
+            statusCallback("已达目标次数(${successMarchCount}/${config.targetCount})，自动终止", successMarchCount)
+            isRunning = false
+            onAutoStop?.invoke()
+            return true
+        }
+        statusCallback(label, successMarchCount)
+        return false
     }
 
     /** 三重兜底识别出征按钮（全相对坐标，适配手机/平板/模拟器） */
@@ -162,17 +193,17 @@ class KailiScriptEngine(
                 statusCallback("测试失败: 未获取到画面", successMarchCount)
                 return@launch
             }
-            val msg = if (config.isNormalMode) {
-                testNormalStep(bmp, stepNum, config)
-            } else {
-                testAdvancedStep(bmp, stepNum, config)
+            val msg = when (config.mode) {
+                ScriptMode.NORMAL -> testNormalStep(bmp, stepNum, config)
+                ScriptMode.ADVANCED -> testAdvancedStep(bmp, stepNum, config)
+                ScriptMode.HORN -> testHornStep(bmp, stepNum, config)
             }
             statusCallback(msg, successMarchCount)
         }
     }
 
     private suspend fun testNormalStep(bmp: Bitmap, stepNum: Int, config: BotConfig): String {
-        val sc = StepConfigManager.get(context, stepNum, true)
+        val sc = StepConfigManager.get(context, stepNum, ScriptMode.NORMAL)
         return when (stepNum) {
             1 -> testMagnifier(bmp, sc, config)
             2 -> testImgPair(bmp, "normal_step02_cond.png", "normal_step02_click.png", sc, config, AnchorH.CENTER, AnchorV.CENTER)
@@ -211,7 +242,7 @@ class KailiScriptEngine(
     }
 
     private suspend fun testAdvancedStep(bmp: Bitmap, stepNum: Int, config: BotConfig): String {
-        val sc = StepConfigManager.get(context, stepNum, false)
+        val sc = StepConfigManager.get(context, stepNum, ScriptMode.ADVANCED)
         return when (stepNum) {
             1 -> testMagnifier(bmp, sc, config)
             2 -> testImgPair(bmp, "step02_点击高级感染体_cond.jpg", "step02_点击高级感染体_click.jpg", sc, config, AnchorH.CENTER, AnchorV.CENTER)
@@ -262,6 +293,70 @@ class KailiScriptEngine(
             19, 20 -> (if (!config.autoHeal) "[关闭治疗] " else "") + testOcrOnly(bmp, sc, config, AnchorH.CENTER, AnchorV.BOTTOM)
             21 -> (if (!config.autoHeal) "[关闭治疗] " else "") + testImgPair(bmp, "step21_退出治疗_cond.png", "step21_退出治疗_click.png", sc, config, AnchorH.RIGHT, AnchorV.TOP)
             else -> "未知高级步骤 $stepNum"
+        }
+    }
+
+    private suspend fun testHornStep(bmp: Bitmap, stepNum: Int, config: BotConfig): String {
+        val sc = StepConfigManager.get(context, stepNum, ScriptMode.HORN)
+        return when (stepNum) {
+            1 -> testOcrOnly(bmp, sc, config, AnchorH.CENTER, AnchorV.BOTTOM)
+            2 -> {
+                val m = matcher.findTemplateDetailed(bmp, "horn_step02_horn.png", 1440, sc.roi.ifBlank { null }, sc.threshold, AnchorH.CENTER, AnchorV.CENTER, extraWideScales = true)
+                val sStr = String.format(Locale.US, "%.2f", m?.score ?: 0.0)
+                if (m != null && m.matched) {
+                    tapPoint(m.x, m.y, config)
+                    "测02号角命中: 分=$sStr"
+                } else "测02号角未中: 分=$sStr(阈${sc.threshold})"
+            }
+            3 -> {
+                val m = matcher.findTemplateDetailed(bmp, "horn_step03_use.png", 1440, sc.roi.ifBlank { "5% 20% 95% 80%" }, sc.threshold, AnchorH.CENTER, AnchorV.CENTER, extraWideScales = true)
+                val sStr = String.format(Locale.US, "%.2f", m?.score ?: 0.0)
+                if (m != null && m.matched) {
+                    tapPoint(m.x, m.y, config)
+                    "测03使用命中: 分=$sStr"
+                } else "测03使用未中: 分=$sStr(阈${sc.threshold})"
+            }
+            4 -> {
+                val mImg = matcher.findTemplateDetailed(bmp, "step04_集结感染体_cond.png", 1440, sc.roi.ifBlank { "30% 20% 70% 100%" }, sc.threshold, AnchorH.CENTER, AnchorV.CENTER)
+                val mTxt = ocr.findTextInRegion(bmp, sc.keyword.ifBlank { "集结" }, sc.roi.ifBlank { "30% 20% 70% 100%" }, AnchorH.CENTER, AnchorV.CENTER)
+                val sStr = String.format(Locale.US, "%.2f", mImg?.score ?: 0.0)
+                if (mImg != null && mImg.matched && mTxt != null) {
+                    tapPoint(mTxt.x, mTxt.y, config)
+                    "测04命中: 图=$sStr OCR=${mTxt.matchedText}"
+                } else {
+                    "测04未中: 图=$sStr(阈${sc.threshold}) OCR=${mTxt?.matchedText ?: "无"}"
+                }
+            }
+            5 -> testOcrOnly(bmp, sc, config, AnchorH.CENTER, AnchorV.CENTER)
+            6 -> testQueuePopup(bmp, sc, config, "06")
+            7 -> {
+                val prefix = if (config.fullQueue) "[全队列跳过] " else ""
+                prefix + testImgPair(bmp, "step07_选择凯莉队伍_cond.png", "step07_选择凯莉队伍_click.png", sc, config, AnchorH.CENTER, AnchorV.BOTTOM)
+            }
+            8 -> testMarchStep(bmp, 8, "step08_出征_cond.jpg", sc, config)
+            9 -> {
+                val prefix = if (!config.eatDrumstick) "[关闭啃鸡腿] " else ""
+                val (mUse, blueRatio) = findBlueUseButton(bmp, sc)
+                val pctStr = String.format(Locale.US, "%.0f%%", blueRatio * 100.0)
+                if (mUse != null) {
+                    tapPoint(mUse.x, mUse.y, config)
+                    "${prefix}测09命中: ${mUse.matchedText}(蓝$pctStr)"
+                } else "${prefix}测09未中蓝[使用](蓝$pctStr)"
+            }
+            10 -> {
+                val prefix = if (!config.eatDrumstick) "[关闭啃鸡腿] " else ""
+                val mTxt = ocr.findMultiplierTextInRegion(bmp, sc.keyword.ifBlank { "x1" }, sc.roi.ifBlank { "40% 30% 70% 40%" }, AnchorH.CENTER, AnchorV.CENTER)
+                if (mTxt != null) {
+                    tapPoint(mTxt.x, mTxt.y, config)
+                    "${prefix}测10命中补满: ${mTxt.matchedText}"
+                } else "${prefix}测10未识别到 x+数字"
+            }
+            11 -> (if (!config.eatDrumstick) "[关闭啃鸡腿] " else "") + testImgPair(bmp, "step13_退出界面_cond.png", "step13_退出界面_click.png", sc, config, AnchorH.RIGHT, AnchorV.TOP)
+            12 -> (if (!config.autoHeal) "[关闭治疗] " else "") + testImgPair(bmp, "step17_治疗_cond.png", "step17_治疗_click.png", sc, config, AnchorH.RIGHT, AnchorV.CENTER)
+            13 -> (if (!config.autoHeal) "[关闭治疗] " else "") + testFreeHeal(bmp, sc, config, "13")
+            14, 15 -> (if (!config.autoHeal) "[关闭治疗] " else "") + testOcrOnly(bmp, sc, config, AnchorH.CENTER, AnchorV.BOTTOM)
+            16 -> (if (!config.autoHeal) "[关闭治疗] " else "") + testImgPair(bmp, "step21_退出治疗_cond.png", "step21_退出治疗_click.png", sc, config, AnchorH.RIGHT, AnchorV.TOP)
+            else -> "未知刷号角步骤 $stepNum"
         }
     }
 
@@ -383,7 +478,7 @@ class KailiScriptEngine(
     /** 定期自检（每5次成功发车或每5分钟）：若未处于世界大地图则自动触发脱困 */
     private suspend fun runPeriodicSelfCheck(config: BotConfig) {
         val bmp = screenProvider() ?: return
-        val s1 = StepConfigManager.get(context, 1, config.isNormalMode)
+        val s1 = StepConfigManager.get(context, 1, ScriptMode.ADVANCED)
         val hasMagnifier = matcher.findTemplate(
             bmp, "step01_点击放大镜_cond.png", 900,
             s1.roi.ifBlank { "0% 30% 20% 80%" }, s1.threshold,
@@ -509,7 +604,7 @@ class KailiScriptEngine(
         var step7RetryCount = 0
 
         // N01: 识图点击放大镜
-        val s1 = StepConfigManager.get(context, 1, true)
+        val s1 = StepConfigManager.get(context, 1, ScriptMode.NORMAL)
         if (s1.enabled) {
             waitBeforeStep(s1.preDelaySec, config)
             val bmp1 = screenProvider()
@@ -527,11 +622,11 @@ class KailiScriptEngine(
         }
 
         // N02: 选择普通感染体
-        clickImageStep(StepConfigManager.get(context, 2, true), "normal_step02_cond.png", "normal_step02_click.png", null, config, AnchorH.CENTER, AnchorV.CENTER)
+        clickImageStep(StepConfigManager.get(context, 2, ScriptMode.NORMAL), "normal_step02_cond.png", "normal_step02_click.png", null, config, AnchorH.CENTER, AnchorV.CENTER)
 
         // N03 & N04: 搜索 -> 攻击感染体（04 失败时返回 03 重试，单次循环最多 3 次）
-        val s3 = StepConfigManager.get(context, 3, true)
-        val s4 = StepConfigManager.get(context, 4, true)
+        val s3 = StepConfigManager.get(context, 3, ScriptMode.NORMAL)
+        val s4 = StepConfigManager.get(context, 4, ScriptMode.NORMAL)
         var step4RetryCount = 0
         while (isRunning) {
             clickTextStep(s3, config, AnchorH.CENTER, AnchorV.BOTTOM)
@@ -554,7 +649,7 @@ class KailiScriptEngine(
         }
 
         // N05: 判定队列 (防误触)
-        val s5 = StepConfigManager.get(context, 5, true)
+        val s5 = StepConfigManager.get(context, 5, ScriptMode.NORMAL)
         if (!config.queueMax6 && s5.enabled) {
             waitBeforeStep(s5.preDelaySec, config)
             val bmp5 = screenProvider()
@@ -574,8 +669,8 @@ class KailiScriptEngine(
         }
 
         // N06 & N07: 选凯莉 + 出征（6、7 来回选择限制 15 次后返回重启）
-        val s6 = StepConfigManager.get(context, 6, true)
-        val s7 = StepConfigManager.get(context, 7, true)
+        val s6 = StepConfigManager.get(context, 6, ScriptMode.NORMAL)
+        val s7 = StepConfigManager.get(context, 7, ScriptMode.NORMAL)
         var firstMarched = false
         if (!config.fullQueue) {
             while (isRunning) {
@@ -640,7 +735,7 @@ class KailiScriptEngine(
         }
 
         // N08 ~ N10: 啃鸡腿（开启=自动补体力并再点一次出征；关闭=日常刷体/体力清空为止）
-        val s8 = StepConfigManager.get(context, 8, true)
+        val s8 = StepConfigManager.get(context, 8, ScriptMode.NORMAL)
         if (config.eatDrumstick) {
             if (s8.enabled) {
                 waitBeforeStep(s8.preDelaySec, config)
@@ -652,14 +747,13 @@ class KailiScriptEngine(
                     tapPoint(mUse8.x, mUse8.y, config)
                 } else {
                     if (firstMarched) {
-                        successMarchCount++
-                        statusCallback("出征成功 +1", successMarchCount)
+                        recordSuccessfulMarch(config, "出征成功 +1")
                     }
                     return
                 }
             }
 
-            val s9 = StepConfigManager.get(context, 9, true)
+            val s9 = StepConfigManager.get(context, 9, ScriptMode.NORMAL)
             if (s9.enabled) {
                 waitBeforeStep(s9.preDelaySec, config)
                 val bmp9 = screenProvider()
@@ -671,7 +765,7 @@ class KailiScriptEngine(
                     }
                 }
             }
-            if (clickImageStep(StepConfigManager.get(context, 10, true), "step13_退出界面_cond.png", "step13_退出界面_click.png", null, config, AnchorH.RIGHT, AnchorV.TOP)) {
+            if (clickImageStep(StepConfigManager.get(context, 10, ScriptMode.NORMAL), "step13_退出界面_cond.png", "step13_退出界面_click.png", null, config, AnchorH.RIGHT, AnchorV.TOP)) {
                 if (s7.enabled) {
                     waitBeforeStep(1.0, config)
                     val bmpRe = screenProvider()
@@ -681,8 +775,7 @@ class KailiScriptEngine(
                         if (canMarch) {
                             val mRe = findAndClickMarchButton(bmpRe, s7, config)
                             if (mRe != null) {
-                                successMarchCount++
-                                statusCallback("07 补体力再出征成功 (${mRe.matchedText})", successMarchCount)
+                                if (recordSuccessfulMarch(config, "07 补体力再出征成功 (${mRe.matchedText})")) return
                             }
                         }
                     }
@@ -693,16 +786,15 @@ class KailiScriptEngine(
             val bmpChk = screenProvider()
             val poppedStamina = if (bmpChk != null) findBlueUseButton(bmpChk, s8).first != null else false
             if (!poppedStamina) {
-                successMarchCount++
-                statusCallback("出征成功 +1", successMarchCount)
+                if (recordSuccessfulMarch(config, "出征成功 +1")) return
             }
         }
 
         // N11 ~ N15: 治疗流程（受自动治疗开关控制）
         if (config.autoHeal) {
-            clickImageStep(StepConfigManager.get(context, 11, true), "step17_治疗_cond.png", "step17_治疗_click.png", "70% 50% 100% 100%", config, AnchorH.RIGHT, AnchorV.CENTER)
+            clickImageStep(StepConfigManager.get(context, 11, ScriptMode.NORMAL), "step17_治疗_cond.png", "step17_治疗_click.png", "70% 50% 100% 100%", config, AnchorH.RIGHT, AnchorV.CENTER)
 
-            val s12 = StepConfigManager.get(context, 12, true)
+            val s12 = StepConfigManager.get(context, 12, ScriptMode.NORMAL)
             if (s12.enabled) {
                 waitBeforeStep(s12.preDelaySec, config)
                 val bmp12 = screenProvider()
@@ -715,9 +807,9 @@ class KailiScriptEngine(
                 }
             }
 
-            clickTextStep(StepConfigManager.get(context, 13, true), config, AnchorH.CENTER, AnchorV.BOTTOM)
-            clickTextStep(StepConfigManager.get(context, 14, true), config, AnchorH.CENTER, AnchorV.BOTTOM)
-            clickImageStep(StepConfigManager.get(context, 15, true), "step21_退出治疗_cond.png", "step21_退出治疗_click.png", null, config, AnchorH.RIGHT, AnchorV.TOP)
+            clickTextStep(StepConfigManager.get(context, 13, ScriptMode.NORMAL), config, AnchorH.CENTER, AnchorV.BOTTOM)
+            clickTextStep(StepConfigManager.get(context, 14, ScriptMode.NORMAL), config, AnchorH.CENTER, AnchorV.BOTTOM)
+            clickImageStep(StepConfigManager.get(context, 15, ScriptMode.NORMAL), "step21_退出治疗_cond.png", "step21_退出治疗_click.png", null, config, AnchorH.RIGHT, AnchorV.TOP)
         }
     }
 
@@ -725,7 +817,7 @@ class KailiScriptEngine(
     private suspend fun runAdvancedCycle(config: BotConfig) {
         var step8RetryCount = 0
 
-        val s1 = StepConfigManager.get(context, 1, false)
+        val s1 = StepConfigManager.get(context, 1, ScriptMode.ADVANCED)
         if (s1.enabled) {
             waitBeforeStep(s1.preDelaySec, config)
             val bmp1 = screenProvider()
@@ -742,10 +834,10 @@ class KailiScriptEngine(
             }
         }
 
-        clickImageStep(StepConfigManager.get(context, 2, false), "step02_点击高级感染体_cond.jpg", "step02_点击高级感染体_click.jpg", null, config, AnchorH.CENTER, AnchorV.CENTER)
+        clickImageStep(StepConfigManager.get(context, 2, ScriptMode.ADVANCED), "step02_点击高级感染体_cond.jpg", "step02_点击高级感染体_click.jpg", null, config, AnchorH.CENTER, AnchorV.CENTER)
         // A03 & A04: 搜索 -> 集结感染体（04 找不到图/字时返回 03 重试，单次循环最多 3 次）
-        val s3 = StepConfigManager.get(context, 3, false)
-        val s4 = StepConfigManager.get(context, 4, false)
+        val s3 = StepConfigManager.get(context, 3, ScriptMode.ADVANCED)
+        val s4 = StepConfigManager.get(context, 4, ScriptMode.ADVANCED)
         var step4RetryCount = 0
         while (isRunning) {
             clickTextStep(s3, config, AnchorH.CENTER, AnchorV.BOTTOM)
@@ -779,9 +871,9 @@ class KailiScriptEngine(
             }
         }
 
-        clickTextStep(StepConfigManager.get(context, 5, false), config, AnchorH.CENTER, AnchorV.CENTER)
+        clickTextStep(StepConfigManager.get(context, 5, ScriptMode.ADVANCED), config, AnchorH.CENTER, AnchorV.CENTER)
 
-        val s6 = StepConfigManager.get(context, 6, false)
+        val s6 = StepConfigManager.get(context, 6, ScriptMode.ADVANCED)
         if (!config.queueMax6 && s6.enabled) {
             waitBeforeStep(s6.preDelaySec, config)
             val bmp6 = screenProvider()
@@ -801,8 +893,8 @@ class KailiScriptEngine(
             }
         }
 
-        val s7 = StepConfigManager.get(context, 7, false)
-        val s8 = StepConfigManager.get(context, 8, false)
+        val s7 = StepConfigManager.get(context, 7, ScriptMode.ADVANCED)
+        val s8 = StepConfigManager.get(context, 8, ScriptMode.ADVANCED)
         var firstMarched = false
         if (!config.fullQueue) {
             while (isRunning) {
@@ -860,8 +952,8 @@ class KailiScriptEngine(
             }
         }
 
-        val hitCrash9 = clickCrashPopupStep(StepConfigManager.get(context, 9, false), "step09_判定撞车_cond.png", "step09_判定撞车_click.png", config)
-        val hitRet10 = clickImageStep(StepConfigManager.get(context, 10, false), "step10_返回重启_cond.png", "step10_返回重启_click.png", null, config, AnchorH.LEFT, AnchorV.BOTTOM)
+        val hitCrash9 = clickCrashPopupStep(StepConfigManager.get(context, 9, ScriptMode.ADVANCED), "step09_判定撞车_cond.png", "step09_判定撞车_click.png", config)
+        val hitRet10 = clickImageStep(StepConfigManager.get(context, 10, ScriptMode.ADVANCED), "step10_返回重启_cond.png", "step10_返回重启_click.png", null, config, AnchorH.LEFT, AnchorV.BOTTOM)
         if (hitCrash9 || hitRet10) {
             firstMarched = false
             if (hitRet10) {
@@ -871,7 +963,7 @@ class KailiScriptEngine(
             }
         }
 
-        val s11 = StepConfigManager.get(context, 11, false)
+        val s11 = StepConfigManager.get(context, 11, ScriptMode.ADVANCED)
         if (config.eatDrumstick) {
             if (s11.enabled) {
                 waitBeforeStep(s11.preDelaySec, config)
@@ -883,14 +975,13 @@ class KailiScriptEngine(
                     tapPoint(mUse11.x, mUse11.y, config)
                 } else {
                     if (firstMarched) {
-                        successMarchCount++
-                        statusCallback("出征成功 +1", successMarchCount)
+                        recordSuccessfulMarch(config, "出征成功 +1")
                     }
                     return
                 }
             }
 
-            val s12 = StepConfigManager.get(context, 12, false)
+            val s12 = StepConfigManager.get(context, 12, ScriptMode.ADVANCED)
             if (s12.enabled) {
                 waitBeforeStep(s12.preDelaySec, config)
                 val bmp12 = screenProvider()
@@ -902,9 +993,9 @@ class KailiScriptEngine(
                     }
                 }
             }
-            clickImageStep(StepConfigManager.get(context, 13, false), "step13_退出界面_cond.png", "step13_退出界面_click.png", null, config, AnchorH.RIGHT, AnchorV.TOP)
+            clickImageStep(StepConfigManager.get(context, 13, ScriptMode.ADVANCED), "step13_退出界面_cond.png", "step13_退出界面_click.png", null, config, AnchorH.RIGHT, AnchorV.TOP)
 
-            val s14 = StepConfigManager.get(context, 14, false)
+            val s14 = StepConfigManager.get(context, 14, ScriptMode.ADVANCED)
             var secondMarched = false
             if (s14.enabled) {
                 waitBeforeStep(s14.preDelaySec, config)
@@ -937,8 +1028,8 @@ class KailiScriptEngine(
                 }
             }
 
-            val hitCrash15 = clickCrashPopupStep(StepConfigManager.get(context, 15, false), "step15_判定撞车_cond.png", "step15_判定撞车_click.png", config)
-            val hitRet16 = clickImageStep(StepConfigManager.get(context, 16, false), "step16_返回重启_cond.png", "step16_返回重启_click.png", null, config, AnchorH.LEFT, AnchorV.BOTTOM)
+            val hitCrash15 = clickCrashPopupStep(StepConfigManager.get(context, 15, ScriptMode.ADVANCED), "step15_判定撞车_cond.png", "step15_判定撞车_click.png", config)
+            val hitRet16 = clickImageStep(StepConfigManager.get(context, 16, ScriptMode.ADVANCED), "step16_返回重启_cond.png", "step16_返回重启_click.png", null, config, AnchorH.LEFT, AnchorV.BOTTOM)
             if (hitCrash15 || hitRet16) {
                 secondMarched = false
                 if (hitRet16) {
@@ -948,23 +1039,21 @@ class KailiScriptEngine(
                 }
             }
             if (secondMarched) {
-                successMarchCount++
-                statusCallback("补体力再出征成功 +1", successMarchCount)
+                if (recordSuccessfulMarch(config, "补体力再出征成功 +1")) return
             }
         } else if (firstMarched) {
             waitBeforeStep(0.5, config)
             val bmpChk = screenProvider()
             val poppedStamina = if (bmpChk != null) findBlueUseButton(bmpChk, s11).first != null else false
             if (!poppedStamina) {
-                successMarchCount++
-                statusCallback("出征成功 +1", successMarchCount)
+                if (recordSuccessfulMarch(config, "出征成功 +1")) return
             }
         }
 
         if (config.autoHeal) {
-            clickImageStep(StepConfigManager.get(context, 17, false), "step17_治疗_cond.png", "step17_治疗_click.png", "70% 50% 100% 100%", config, AnchorH.RIGHT, AnchorV.CENTER)
+            clickImageStep(StepConfigManager.get(context, 17, ScriptMode.ADVANCED), "step17_治疗_cond.png", "step17_治疗_click.png", "70% 50% 100% 100%", config, AnchorH.RIGHT, AnchorV.CENTER)
 
-            val s18 = StepConfigManager.get(context, 18, false)
+            val s18 = StepConfigManager.get(context, 18, ScriptMode.ADVANCED)
             if (s18.enabled) {
                 waitBeforeStep(s18.preDelaySec, config)
                 val bmp18 = screenProvider()
@@ -977,9 +1066,247 @@ class KailiScriptEngine(
                 }
             }
 
-            clickTextStep(StepConfigManager.get(context, 19, false), config, AnchorH.CENTER, AnchorV.BOTTOM)
-            clickTextStep(StepConfigManager.get(context, 20, false), config, AnchorH.CENTER, AnchorV.BOTTOM)
-            clickImageStep(StepConfigManager.get(context, 21, false), "step21_退出治疗_cond.png", "step21_退出治疗_click.png", null, config, AnchorH.RIGHT, AnchorV.TOP)
+            clickTextStep(StepConfigManager.get(context, 19, ScriptMode.ADVANCED), config, AnchorH.CENTER, AnchorV.BOTTOM)
+            clickTextStep(StepConfigManager.get(context, 20, ScriptMode.ADVANCED), config, AnchorH.CENTER, AnchorV.BOTTOM)
+            clickImageStep(StepConfigManager.get(context, 21, ScriptMode.ADVANCED), "step21_退出治疗_cond.png", "step21_退出治疗_click.png", null, config, AnchorH.RIGHT, AnchorV.TOP)
+        }
+    }
+
+    // ==================== 刷号角 16 步流程 ====================
+    private suspend fun runHornCycle(config: BotConfig) {
+        var step8RetryCount = 0
+
+        // H01: 点击文字「背包」 (0% 70% 100% 100%)
+        clickTextStep(StepConfigManager.get(context, 1, ScriptMode.HORN), config, AnchorH.CENTER, AnchorV.BOTTOM)
+
+        // H02: 识图点击号角 (不限区域)
+        val s2 = StepConfigManager.get(context, 2, ScriptMode.HORN)
+        if (s2.enabled) {
+            waitBeforeStep(s2.preDelaySec, config)
+            val bmp2 = screenProvider()
+            if (bmp2 != null) {
+                val m2 = matcher.findTemplate(
+                    bmp2, "horn_step02_horn.png", 1440,
+                    s2.roi.ifBlank { null }, s2.threshold,
+                    AnchorH.CENTER, AnchorV.CENTER, extraWideScales = true
+                )
+                if (m2 != null) {
+                    statusCallback(s2.name, successMarchCount)
+                    tapPoint(m2.x, m2.y, config)
+                }
+            }
+        }
+
+        // H03 & H04: 识图点击「使用」(5% 20% 95% 80%) -> 集结感染体（04 找不到时回 03 重试，最多 step4MaxRetries 次）
+        val s3 = StepConfigManager.get(context, 3, ScriptMode.HORN)
+        val s4 = StepConfigManager.get(context, 4, ScriptMode.HORN)
+        var step4RetryCount = 0
+        while (isRunning) {
+            if (s3.enabled) {
+                waitBeforeStep(s3.preDelaySec, config)
+                val bmp3 = screenProvider()
+                if (bmp3 != null) {
+                    val m3 = matcher.findTemplate(
+                        bmp3, "horn_step03_use.png", 1440,
+                        s3.roi.ifBlank { "5% 20% 95% 80%" }, s3.threshold,
+                        AnchorH.CENTER, AnchorV.CENTER, extraWideScales = true
+                    )
+                    if (m3 != null) {
+                        statusCallback(s3.name, successMarchCount)
+                        tapPoint(m3.x, m3.y, config)
+                    }
+                }
+            }
+            if (!s4.enabled) break
+
+            waitBeforeStep(s4.preDelaySec, config)
+            val bmp4 = screenProvider() ?: return
+            val roi4 = s4.roi.ifBlank { "30% 20% 70% 100%" }
+            val hasImg4 = matcher.findTemplate(
+                bmp4, "step04_集结感染体_cond.png", 1440,
+                roi4, s4.threshold, AnchorH.CENTER, AnchorV.CENTER
+            ) != null
+            val match4 = if (hasImg4) {
+                ocr.findTextInRegion(bmp4, s4.keyword.ifBlank { "集结" }, roi4, AnchorH.CENTER, AnchorV.CENTER)
+            } else null
+
+            if (hasImg4 && match4 != null) {
+                statusCallback("${s4.name} (${match4.matchedText})", successMarchCount)
+                tapPoint(match4.x, match4.y, config)
+                break
+            } else {
+                val maxS4 = RemoteConfigManager.getRuntimeSettings(context).step4MaxRetries.coerceIn(0, 10)
+                step4RetryCount++
+                if (step4RetryCount <= maxS4) {
+                    statusCallback("04 未找到集结，回03重试 ($step4RetryCount/$maxS4)", successMarchCount)
+                    continue
+                } else {
+                    statusCallback("04 重试${maxS4}次失败，回01重启", successMarchCount)
+                    return
+                }
+            }
+        }
+
+        // H05: 发起集结 (OCR)
+        clickTextStep(StepConfigManager.get(context, 5, ScriptMode.HORN), config, AnchorH.CENTER, AnchorV.CENTER)
+
+        // H06: 判定满队列
+        val s6 = StepConfigManager.get(context, 6, ScriptMode.HORN)
+        if (!config.queueMax6 && s6.enabled) {
+            waitBeforeStep(s6.preDelaySec, config)
+            val bmp6 = screenProvider()
+            if (bmp6 != null) {
+                val hasQueueTitle = ocr.findTextInRegion(bmp6, s6.keyword.ifBlank { "行军队列" }, "20% 24% 80% 42%", AnchorH.CENTER, AnchorV.CENTER) != null
+                val mClose = if (hasQueueTitle) {
+                    matcher.findTemplate(bmp6, "step06_判定队列_cond.png", 1440, s6.roi, s6.threshold, AnchorH.CENTER, AnchorV.CENTER)
+                } else null
+                if (hasQueueTitle && mClose != null) {
+                    val mClick = matcher.findTemplate(bmp6, "step06_判定队列_click.png", 1440, s6.roi, s6.threshold, AnchorH.CENTER, AnchorV.CENTER) ?: mClose
+                    statusCallback("06 确认满队列，关闭返回", successMarchCount)
+                    tapPoint(mClick.x, mClick.y, config)
+                    waitBeforeStep(1.0, config)
+                    return
+                }
+            }
+        }
+
+        // H07 & H08: 选凯莉 + 出征（与高级感染体一致，不判定撞车）
+        val s7 = StepConfigManager.get(context, 7, ScriptMode.HORN)
+        val s8 = StepConfigManager.get(context, 8, ScriptMode.HORN)
+        var firstMarched = false
+        if (!config.fullQueue) {
+            while (isRunning) {
+                val picked = clickImageStep(s7, "step07_选择凯莉队伍_cond.png", "step07_选择凯莉队伍_click.png", "0% 70% 100% 90%", config, AnchorH.CENTER, AnchorV.BOTTOM)
+                if (!picked) {
+                    tryClickReturnArrow(config, "07 未找到凯莉编队")
+                    return
+                }
+
+                if (s8.enabled) {
+                    waitBeforeStep(s8.preDelaySec, config)
+                    val bmp8 = screenProvider() ?: return
+                    val hasKaili = matcher.findTemplate(bmp8, "step08_出征_cond.jpg", 1440, "4% 13.6% 95.8% 39.8%", s8.threshold, AnchorH.CENTER, AnchorV.TOP) != null
+                    if (hasKaili) {
+                        val m8 = findAndClickMarchButton(bmp8, s8, config)
+                        if (m8 != null) {
+                            firstMarched = true
+                            statusCallback("08 出征 (${m8.matchedText})", successMarchCount)
+                        } else {
+                            statusCallback("08 头像命中但未识别到出征", successMarchCount)
+                            tryClickReturnArrow(config, "08 未识别到出征")
+                            return
+                        }
+                        break
+                    } else {
+                        step8RetryCount++
+                        if (step8RetryCount <= 10) {
+                            statusCallback("08 非凯莉，回07重选 ($step8RetryCount/10)", successMarchCount)
+                            continue
+                        } else {
+                            statusCallback("08 满10次，返回重启", successMarchCount)
+                            tryClickReturnArrow(config, "08 重选满10次")
+                            return
+                        }
+                    }
+                } else break
+            }
+        } else {
+            if (s8.enabled) {
+                waitBeforeStep(s8.preDelaySec, config)
+                var clicked8: TextMatch? = null
+                for (attempt in 1..3) {
+                    val bmp8 = screenProvider() ?: break
+                    clicked8 = findAndClickMarchButton(bmp8, s8, config)
+                    if (clicked8 != null) break
+                    if (attempt < 3) delay(400)
+                }
+                if (clicked8 != null) {
+                    firstMarched = true
+                    statusCallback("08 全队列出征 (${clicked8.matchedText})", successMarchCount)
+                } else {
+                    statusCallback("08 未找到出征，返回重启", successMarchCount)
+                    tryClickReturnArrow(config, "08 全队列未找到出征")
+                    return
+                }
+            }
+        }
+
+        // H09 ~ H11: 啃鸡腿流程（与普通感染体一致，默认关闭啃鸡腿）
+        val s9 = StepConfigManager.get(context, 9, ScriptMode.HORN)
+        if (config.eatDrumstick) {
+            if (s9.enabled) {
+                waitBeforeStep(s9.preDelaySec, config)
+                val bmp9 = screenProvider() ?: return
+                val (mUse9, _) = findBlueUseButton(bmp9, s9)
+                if (mUse9 != null) {
+                    statusCallback("${s9.name} (${mUse9.matchedText})", successMarchCount)
+                    tapPoint(mUse9.x, mUse9.y, config)
+                } else {
+                    if (firstMarched) {
+                        recordSuccessfulMarch(config, "出征成功 +1")
+                    }
+                    return
+                }
+            }
+
+            val s10 = StepConfigManager.get(context, 10, ScriptMode.HORN)
+            if (s10.enabled) {
+                waitBeforeStep(s10.preDelaySec, config)
+                val bmp10 = screenProvider()
+                if (bmp10 != null) {
+                    val m10 = ocr.findMultiplierTextInRegion(bmp10, s10.keyword.ifBlank { "x1" }, s10.roi.ifBlank { "40% 30% 70% 40%" }, AnchorH.CENTER, AnchorV.CENTER)
+                    if (m10 != null) {
+                        statusCallback("${s10.name} (${m10.matchedText})", successMarchCount)
+                        tapPoint(m10.x, m10.y, config)
+                    }
+                }
+            }
+
+            if (clickImageStep(StepConfigManager.get(context, 11, ScriptMode.HORN), "step13_退出界面_cond.png", "step13_退出界面_click.png", null, config, AnchorH.RIGHT, AnchorV.TOP)) {
+                if (s8.enabled) {
+                    waitBeforeStep(1.0, config)
+                    val bmpRe = screenProvider()
+                    if (bmpRe != null) {
+                        val canMarch = config.fullQueue ||
+                            matcher.findTemplate(bmpRe, "step08_出征_cond.jpg", 1440, "4% 13.6% 95.8% 39.8%", s8.threshold, AnchorH.CENTER, AnchorV.TOP) != null
+                        if (canMarch) {
+                            val mRe = findAndClickMarchButton(bmpRe, s8, config)
+                            if (mRe != null) {
+                                if (recordSuccessfulMarch(config, "08 补体力再出征成功 (${mRe.matchedText})")) return
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (firstMarched) {
+            waitBeforeStep(0.5, config)
+            val bmpChk = screenProvider()
+            val poppedStamina = if (bmpChk != null) findBlueUseButton(bmpChk, s9).first != null else false
+            if (!poppedStamina) {
+                if (recordSuccessfulMarch(config, "出征成功 +1")) return
+            }
+        }
+
+        // H12 ~ H16: 治疗流程（默认关闭，受自动治疗开关控制）
+        if (config.autoHeal) {
+            clickImageStep(StepConfigManager.get(context, 12, ScriptMode.HORN), "step17_治疗_cond.png", "step17_治疗_click.png", "70% 50% 100% 100%", config, AnchorH.RIGHT, AnchorV.CENTER)
+
+            val s13 = StepConfigManager.get(context, 13, ScriptMode.HORN)
+            if (s13.enabled) {
+                waitBeforeStep(s13.preDelaySec, config)
+                val bmp13 = screenProvider()
+                if (bmp13 != null) {
+                    val m13 = matcher.findTemplate(bmp13, "step18_免费治疗_cond.png", 1440, s13.roi, s13.threshold, AnchorH.CENTER, AnchorV.BOTTOM)
+                    if (m13 != null) {
+                        statusCallback(s13.name, successMarchCount)
+                        tapPoint(m13.x, m13.y, config)
+                    }
+                }
+            }
+
+            clickTextStep(StepConfigManager.get(context, 14, ScriptMode.HORN), config, AnchorH.CENTER, AnchorV.BOTTOM)
+            clickTextStep(StepConfigManager.get(context, 15, ScriptMode.HORN), config, AnchorH.CENTER, AnchorV.BOTTOM)
+            clickImageStep(StepConfigManager.get(context, 16, ScriptMode.HORN), "step21_退出治疗_cond.png", "step21_退出治疗_click.png", null, config, AnchorH.RIGHT, AnchorV.TOP)
         }
     }
 }

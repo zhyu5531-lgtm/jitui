@@ -249,9 +249,21 @@ class ScreenCaptureService : Service() {
             configProvider = { currentConfig },
             statusCallback = { stepMsg, marchCount ->
                 mainHandler.post {
-                    tvStatus.text = "$stepMsg · 发车${marchCount}"
+                    val cfg = currentConfig
+                    val countLabel = if (cfg.enableTargetCount && cfg.targetCount > 0) {
+                        "发车${marchCount}/${cfg.targetCount}"
+                    } else {
+                        "发车${marchCount}"
+                    }
+                    tvStatus.text = "$stepMsg · $countLabel"
                     tvEditorResultRef?.text = stepMsg
-                    logListener?.invoke("[发车$marchCount] $stepMsg")
+                    logListener?.invoke("[$countLabel] $stepMsg")
+                }
+            },
+            onAutoStop = {
+                mainHandler.post {
+                    btnToggle.text = "开始"
+                    btnToggle.background = makePillBg(startColor, btnRadius)
                 }
             }
         )
@@ -399,15 +411,19 @@ class ScreenCaptureService : Service() {
             styleEdBtn(btnTest, "#EA580C", null, 58f)
             styleEdBtn(btnClose, "#475569", null, 58f)
 
-            var steps = StepConfigManager.loadAll(this, currentConfig.isNormalMode)
+            var steps = StepConfigManager.loadAll(this, currentConfig.mode)
             var curIdx = steps.indexOfFirst { it.stepNum == StepConfigManager.selectedTestStep }.let { if (it >= 0) it else 0 }
 
             fun bindCurrentStep() {
-                steps = StepConfigManager.loadAll(this, currentConfig.isNormalMode)
+                steps = StepConfigManager.loadAll(this, currentConfig.mode)
                 if (curIdx !in steps.indices) curIdx = 0
                 val cfg = steps[curIdx]
                 StepConfigManager.selectedTestStep = cfg.stepNum
-                val modeTag = if (currentConfig.isNormalMode) "普通" else "高级"
+                val modeTag = when (currentConfig.mode) {
+                    ScriptMode.ADVANCED -> "高级"
+                    ScriptMode.NORMAL -> "普通"
+                    ScriptMode.HORN -> "刷号角"
+                }
                 tvTitle.text = "步骤编辑悬浮窗 [$modeTag] (拖动)"
                 tvStepName.text = cfg.name
                 swEnabled.isChecked = cfg.enabled
@@ -426,8 +442,8 @@ class ScreenCaptureService : Service() {
                     keyword = etKeyword.text.toString().trim(),
                     roi = etRoi.text.toString().trim()
                 )
-                StepConfigManager.saveStep(this, updated, currentConfig.isNormalMode)
-                steps = StepConfigManager.loadAll(this, currentConfig.isNormalMode)
+                StepConfigManager.saveStep(this, updated, currentConfig.mode)
+                steps = StepConfigManager.loadAll(this, currentConfig.mode)
                 return updated
             }
 

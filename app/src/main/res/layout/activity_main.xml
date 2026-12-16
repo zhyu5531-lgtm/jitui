@@ -72,6 +72,20 @@
                 android:textColor="#334155"
                 android:textSize="13sp"
                 android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnModeHorn"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#E2E8F0"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="刷号角"
+                android:textColor="#334155"
+                android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- 一、权限卡片 -->
@@ -186,6 +200,47 @@
                 android:checked="true"
                 android:text="防检测随机偏移 (±5px) 与随机延时"
                 android:textSize="13sp" />
+
+            <Switch
+                android:id="@+id/swTargetCount"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:checked="false"
+                android:text="计数功能开关（刷到指定次数后自动终止程序）"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="填写需要刷的次数："
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/etTargetCount"
+                    android:layout_width="100dp"
+                    android:layout_height="wrap_content"
+                    android:hint="例如 10"
+                    android:inputType="number"
+                    android:text="10"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="次"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- 三、实时步骤编辑与测试（默认收起） -->
