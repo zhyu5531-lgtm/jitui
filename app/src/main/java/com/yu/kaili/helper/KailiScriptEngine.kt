@@ -49,8 +49,8 @@ class KailiScriptEngine(
         isRunning = true
         job = scope.launch {
             val modeName = when (initCfg.mode) {
-                ScriptMode.ADVANCED -> "高级感染体"
-                ScriptMode.NORMAL -> "普通感染体"
+                ScriptMode.ADVANCED -> "刷高级"
+                ScriptMode.NORMAL -> "刷普通"
                 ScriptMode.HORN -> "刷号角"
             }
             lastSelfCheckMarchCount = successMarchCount
